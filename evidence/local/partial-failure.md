@@ -15,13 +15,14 @@ docker compose stop catalog
 ```
 
 Shopping's own health endpoint was checked, followed by a real shopping-list
-request that requires Shopping to call Catalog over HTTP:
+calculation request that requires Shopping to call Catalog over HTTP. The
+persisted-list API identifies the browser/session scope with a client UUID:
 
 ```bash
+CLIENT_ID='11111111-1111-1111-1111-111111111111'
 curl http://localhost:8002/health
-curl -X POST http://localhost:8002/shopping-list \
-  -H 'Content-Type: application/json' \
-  --data '{"recipes":[{"recipe_id":1,"target_servings":4}]}'
+curl -X POST http://localhost:8002/shopping-list/calculate \
+  -H "X-Client-ID: $CLIENT_ID"
 ```
 
 ## Recorded response
@@ -40,7 +41,8 @@ HTTP 200
 {"status":"ok","db":"ok","version":"local-compose"}
 ```
 
-The cross-service shopping-list request returned the designed controlled error:
+The cross-service shopping-list calculation request returned the designed
+controlled error:
 
 ```text
 HTTP 503
