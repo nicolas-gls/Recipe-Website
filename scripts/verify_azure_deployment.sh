@@ -200,7 +200,7 @@ verify_app_configuration "$AZ_SHOPPING_APP"
 verify_health "$AZ_CATALOG_APP"
 verify_health "$AZ_SHOPPING_APP"
 verify_cors "$AZ_CATALOG_APP" GET /recipes
-verify_cors "$AZ_SHOPPING_APP" POST /shopping-list
+verify_cors "$AZ_SHOPPING_APP" POST /shopping-list/calculate
 verify_sql_database "$AZ_CATALOG_DATABASE"
 verify_sql_database "$AZ_SHOPPING_DATABASE"
 

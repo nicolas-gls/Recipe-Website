@@ -167,6 +167,12 @@ cross-seam integration test starts a local HTTP Catalog stub and verifies that
 Shopping calls it over HTTP before using Shopping's own product database. It
 does not require Azure or a live SQL Server.
 
+Latest verified local results are 18 Catalog tests passed with 84.21% coverage
+and 17 Shopping tests passed with 88.62% coverage. These results include the
+Catalog recipe write paths, Shopping persistence CRUD, migration idempotency,
+transaction rollback, UI/API contract checks, and the cross-seam Catalog HTTP
+flow.
+
 To manually verify persisted Shopping state with Compose, use any UUID as a
 temporary browser client ID:
 
@@ -281,16 +287,35 @@ repository history at the time each ADR was written.
 
 ### ADR changes for persisted Shopping state
 
-`ADR.md` was intentionally not edited for this change. ADR-6 already assigns
+`ADR.md` entries 1-5 remain unchanged. ADR-6 already assigns
 shopping-list generation and pricing to Shopping, and ADR-7 already assigns
 Shopping its own database and requires application-level references across the
-service boundary. The current implementation extends that decision by adding
+service boundary. The 2026/11/28 and 2026/11/29 ADR updates extend that decision by adding
 `shopping_list_entries` through migration 003, so Shopping now persists the
 selected recipe IDs and serving counts in its existing database. The calculated
 supermarket product list remains derived data and is still built using Catalog
 HTTP calls. This preserves the two-service, two-database architecture required
 by Assignment 2 without introducing a third service, shared database, or
 authentication system.
+
+The older Assignment 2 ADR entries were edited because implementation continued
+after their original decisions were recorded. The later Shopping persistence,
+recipe editing, testing, and deployment-verification changes needed to be added
+to the relevant existing decisions so the ADR history describes the final
+system accurately. The original decision dates remain visible, while the later
+update dates identify when those additions were documented.
+
+The remaining Assignment 2 free choices are recorded in ADR-8 and ADR-9.
+Azure CLI was selected over Bicep or Terraform because this assignment has a
+small fixed Azure resource contract and the workflow needs direct commands for
+revision health gates, traffic switching, secrets, and generated UI
+configuration. GHCR was selected because the Assignment 2 instructions name it
+as the free default registry; Azure Container Registry would add a fixed
+monthly cost that is not justified for this Azure for Students deployment.
+The pinned runtime dependencies remain below the assignment's approximate
+twelve-package soft cap: Catalog has five runtime packages and Shopping has
+four. Pytest, coverage, linting, and security tools are development/CI
+dependencies rather than production image dependencies.
 
 ## Assignment 1 feedback addressed
 
@@ -343,11 +368,14 @@ both Docker images. It also runs `pip-audit` against the pinned dependency
 manifests for software composition analysis (SCA) and Bandit against the
 Python source tree for static application security testing (SAST). Pushes to
 `main` run through this reusable CI workflow before the CD workflow can deploy.
+The CD workflow uses Azure CLI rather than a separate IaC state tool, and it
+deploys SHA-tagged public GHCR images because those choices satisfy the
+assignment's free-resource and reproducibility requirements.
 
 Run the security checks locally with:
 
 ```bash
-python -m pip_audit \
+pip-audit \
   -r services/catalog/requirements.txt \
   -r services/shopping/requirements.txt
 bandit -r services scripts -x '*/tests/*' -ll -ii
@@ -724,6 +752,14 @@ Gen5, 0.5-1 vCores, 60-minute auto-pause, and 32 GB maximum size. GHCR
 packages must be public so Azure can pull the images without storing registry
 credentials in Container Apps.
 
+After the initial Azure setup, pipeline deployments are performed through
+GitHub Actions using the configured Azure managed identity and OIDC. The
+initial Azure infrastructure setup, together with some verification and
+configuration operations, was performed manually or by other Azure identities.
+This distinction matters when interpreting Azure Activity Log evidence: it can
+attribute later resource changes to the GitHub identity, but it cannot prove
+that every historical Azure or data-plane operation was made by GitHub Actions.
+
 ### Verify the deployed Azure configuration
 
 After authenticating with Azure and exporting the variables from the setup
@@ -855,9 +891,9 @@ Azure backup restore was not performed because no live Azure data was damaged.
 
 The partial-failure test is recorded in `evidence/local/partial-failure.md`.
 It shows Catalog being stopped while Shopping remains healthy, followed by a
-shopping-list request returning HTTP 503 with the controlled message
-`Catalog service is currently unavailable.` Catalog was then restarted and
-Shopping health recovered successfully.
+`POST /shopping-list/calculate` request with an `X-Client-ID` returning HTTP
+503 with the controlled message `Catalog service is currently unavailable.`
+Catalog was then restarted and Shopping health recovered successfully.
 
 CI/CD evidence is recorded in `evidence/ci-cd/pipeline-evidence.md`. It links
 the successful CD run for the deployed commit, the failed CD run, the revision
