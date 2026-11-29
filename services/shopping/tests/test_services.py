@@ -1,7 +1,6 @@
 from contextlib import contextmanager
 
 import pytest
-
 from app.shopping import services
 from app.shopping.models import RecipeSelection
 
@@ -83,11 +82,10 @@ def test_calculate_shopping_list_handles_empty_and_missing_recipes(monkeypatch):
     monkeypatch.setattr(services, "engine", FakeEngine({}))
 
     assert services.calculate_shopping_list([]).items == []
-    result = services.calculate_shopping_list(
-        [RecipeSelection(recipe_id=999, target_servings=2)]
-    )
-    assert result.items == []
-    assert result.total_estimated_cost == 0
+    with pytest.raises(services.CatalogRecipeNotFound):
+        services.calculate_shopping_list(
+            [RecipeSelection(recipe_id=999, target_servings=2)]
+        )
 
 
 def test_catalog_unavailable_returns_controlled_error(monkeypatch):

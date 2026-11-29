@@ -1,10 +1,15 @@
 import json
-from typing import List, Optional
 
 from sqlalchemy import text
 
+from app.catalog.models import (
+    IngredientDetail,
+    IngredientOption,
+    RecipeDetail,
+    RecipeIngredientUpdate,
+    RecipeSummary,
+)
 from app.database import engine
-from app.catalog.models import RecipeSummary, RecipeDetail, IngredientDetail
 
 
 def scale_ingredient_amount(
@@ -18,7 +23,7 @@ def scale_ingredient_amount(
     return round(base_amount * scale_factor, 2)
 
 
-def list_recipes(search_query: Optional[str] = None) -> List[RecipeSummary]:
+def list_recipes(search_query: str | None = None) -> list[RecipeSummary]:
     """Retrieves recipes, filtering by recipe title or ingredient name."""
 
     with engine.connect() as connection:
@@ -78,8 +83,8 @@ def list_recipes(search_query: Optional[str] = None) -> List[RecipeSummary]:
 
 
 def get_recipe_by_id(
-    recipe_id: int, target_servings: Optional[int] = None
-) -> Optional[RecipeDetail]:
+    recipe_id: int, target_servings: int | None = None
+) -> RecipeDetail | None:
     """Retrieves a recipe with ingredients scaled to the requested servings."""
 
     with engine.connect() as connection:
@@ -166,3 +171,76 @@ def get_recipe_by_id(
         image_url=recipe_row["image_url"]
         or "https://images.unsplash.com/photo-1495521821757-a1efb6729352?auto=format&fit=crop&w=600&q=80",
     )
+
+
+def list_ingredients(search_query: str | None = None) -> list[IngredientOption]:
+    """Retrieve ingredient options, optionally filtered like the recipe search."""
+    with engine.connect() as connection:
+        query = text("""
+            SELECT id, name, category
+            FROM dbo.ingredients
+            WHERE (:term = '' OR name LIKE :like_term OR category LIKE :like_term)
+            ORDER BY name
+        """)
+        term = (search_query or "").strip()
+        rows = connection.execute(
+            query, {"term": term, "like_term": f"%{term}%"}
+        ).mappings().all()
+
+    return [IngredientOption(**row) for row in rows]
+
+
+def update_recipe(
+    recipe_id: int,
+    name: str,
+    ingredients: list[RecipeIngredientUpdate],
+    steps: list[str],
+) -> RecipeDetail | None:
+    """Atomically update a recipe and replace its ingredient relationships."""
+    with engine.begin() as connection:
+        exists = connection.execute(
+            text("SELECT id FROM dbo.recipes WHERE id = :recipe_id"),
+            {"recipe_id": recipe_id},
+        ).mappings().first()
+        if not exists:
+            return None
+
+        ingredient_ids = [item.ingredient_id for item in ingredients]
+        if len(ingredient_ids) != len(set(ingredient_ids)):
+            raise ValueError("An ingredient can only be added once")
+
+        for ingredient_id in ingredient_ids:
+            ingredient = connection.execute(
+                text("SELECT id FROM dbo.ingredients WHERE id = :ingredient_id"),
+                {"ingredient_id": ingredient_id},
+            ).mappings().first()
+            if not ingredient:
+                raise ValueError(f"Ingredient with ID {ingredient_id} not found")
+
+        connection.execute(
+            text("UPDATE dbo.recipes SET name = :name, steps = :steps WHERE id = :recipe_id"),
+            {
+                "name": name.strip(),
+                "steps": json.dumps([step.strip() for step in steps]),
+                "recipe_id": recipe_id,
+            },
+        )
+        connection.execute(
+            text("DELETE FROM dbo.recipe_ingredients WHERE recipe_id = :recipe_id"),
+            {"recipe_id": recipe_id},
+        )
+        for item in ingredients:
+            connection.execute(
+                text("""
+                    INSERT INTO dbo.recipe_ingredients (recipe_id, ingredient_id, amount, unit)
+                    VALUES (:recipe_id, :ingredient_id, :amount, :unit)
+                """),
+                {
+                    "recipe_id": recipe_id,
+                    "ingredient_id": item.ingredient_id,
+                    "amount": item.amount,
+                    "unit": item.unit,
+                },
+            )
+
+    return get_recipe_by_id(recipe_id)

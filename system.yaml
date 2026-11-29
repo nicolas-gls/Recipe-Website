@@ -41,7 +41,7 @@ services:
       container_app: ndgrass-ieu2024-catalog
       sql_database: ndgrass-ieu2024-catalog-db
   shopping:
-    description: Shopping-list aggregation and package-pricing service.
+    description: Shopping-list persistence, aggregation, and package-pricing service.
     path: services/shopping/
     openapi: services/shopping/openapi.yaml
     port_default: 8000

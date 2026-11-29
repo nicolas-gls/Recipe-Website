@@ -79,6 +79,108 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+    put:
+      tags:
+      - Catalog
+      summary: Edit Recipe
+      operationId: edit_recipe_recipes__recipe_id__put
+      parameters:
+      - name: recipe_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Recipe Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RecipeUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecipeDetail'
+        '404':
+          description: Recipe not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /recipes/{recipe_id}/image:
+    post:
+      tags:
+      - Catalog
+      summary: Upload Recipe Image
+      operationId: upload_recipe_image_recipes__recipe_id__image_post
+      parameters:
+      - name: recipe_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Recipe Id
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_upload_recipe_image_recipes__recipe_id__image_post'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImageUpdateResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /ingredients:
+    get:
+      tags:
+      - Catalog
+      summary: Get Ingredients
+      operationId: get_ingredients_ingredients_get
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: Search ingredients by name or category
+          title: Q
+        description: Search ingredients by name or category
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/IngredientOption'
+                title: Response Get Ingredients Ingredients Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /health:
     get:
       summary: Health Check
@@ -98,6 +200,16 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
 components:
   schemas:
+    Body_upload_recipe_image_recipes__recipe_id__image_post:
+      properties:
+        image:
+          type: string
+          contentMediaType: application/octet-stream
+          title: Image
+      type: object
+      required:
+      - image
+      title: Body_upload_recipe_image_recipes__recipe_id__image_post
     ErrorResponse:
       properties:
         detail:
@@ -133,6 +245,15 @@ components:
       - db
       - version
       title: HealthResponse
+    ImageUpdateResponse:
+      properties:
+        image_url:
+          type: string
+          title: Image Url
+      type: object
+      required:
+      - image_url
+      title: ImageUpdateResponse
     IngredientDetail:
       properties:
         id:
@@ -159,6 +280,24 @@ components:
       - amount
       - unit
       title: IngredientDetail
+    IngredientOption:
+      properties:
+        id:
+          type: integer
+          title: Id
+        name:
+          type: string
+          title: Name
+        category:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Category
+      type: object
+      required:
+      - id
+      - name
+      title: IngredientOption
     RecipeDetail:
       properties:
         id:
@@ -210,6 +349,27 @@ components:
       - steps
       - ingredients
       title: RecipeDetail
+    RecipeIngredientUpdate:
+      properties:
+        ingredient_id:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Ingredient Id
+        amount:
+          type: number
+          exclusiveMinimum: 0.0
+          title: Amount
+        unit:
+          type: string
+          maxLength: 100
+          minLength: 1
+          title: Unit
+      type: object
+      required:
+      - ingredient_id
+      - amount
+      - unit
+      title: RecipeIngredientUpdate
     RecipeSummary:
       properties:
         id:
@@ -249,6 +409,30 @@ components:
       - difficulty
       - servings
       title: RecipeSummary
+    RecipeUpdate:
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          minLength: 1
+          title: Name
+        ingredients:
+          items:
+            $ref: '#/components/schemas/RecipeIngredientUpdate'
+          type: array
+          title: Ingredients
+        steps:
+          items:
+            type: string
+          type: array
+          minItems: 1
+          title: Steps
+      type: object
+      required:
+      - name
+      - ingredients
+      - steps
+      title: RecipeUpdate
     ValidationError:
       properties:
         loc:
