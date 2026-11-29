@@ -11,11 +11,24 @@ multiple recipes into a shopping list with estimated package-based prices.
 - View recipe details and adjust ingredient quantities for a target serving size.
 - Add recipes to a shopping list and combine shared ingredients across selected
   recipes.
+- Persist the selected shopping-list recipes and serving counts in the Shopping
+  SQL Server database, scoped to a generated browser client ID.
 - Estimate costs using whole supermarket packages and the lowest-priced product
   option available for each ingredient.
+- Edit an existing recipe's name, ingredient amounts, ingredient selection, and
+  image from the recipe detail page, and add, remove, or edit ordered
+  instructions. Ingredient choices can be listed or searched by name/category
+  before they are added.
+
+On a recipe detail page, select **Edit recipe** to open the editing form. The
+form supports changing the name, replacing the image, changing ingredient
+amounts and units, removing existing ingredients, and adding new ingredients
+from the searchable database-backed ingredient list. It also supports editing
+existing instruction steps, adding new steps, and removing steps.
 
 The app does not currently track ingredients users already have at home or
-provide a full workflow for creating and editing recipes.
+provide a workflow for creating new recipes. Editing existing recipes is
+supported by the Catalog service.
 
 ## Requirements
 
@@ -31,7 +44,8 @@ Docker Compose, which builds the service images from those manifests.
 The Assignment 2 stack runs SQL Server, an idempotent database-initialization
 service, the Catalog service, the Shopping service, and the static UI served by
 Nginx. The UI is not a third application service; it is the same static content
-that will later be uploaded to Azure Storage static website hosting.
+that is uploaded to Azure Storage static website hosting for the deployed
+environment.
 
 Create local-only database credentials from the example file:
 
@@ -55,6 +69,9 @@ The local endpoints are:
 - Shopping API: <http://localhost:8002>
 - Catalog health: <http://localhost:8001/health>
 - Shopping health: <http://localhost:8002/health>
+
+The deployed UI is available at
+<https://ndgrassieu2024ui.z28.web.core.windows.net/>.
 
 The `init-db` Compose service creates `catalog_db`, `shopping_db`, and their
 separate logins by running `db/init.sql`. The script is idempotent. The
@@ -82,6 +99,32 @@ Stop the stack when finished:
 ```bash
 docker compose down
 ```
+
+## Run one backend service without the UI
+
+Use the same SQL Server and initialization services, but start only the
+backend services needed for the flow you want to test. First create `.env` as
+described above. Catalog can run by itself:
+
+```bash
+docker compose up --build mssql init-db catalog
+```
+
+Catalog is available at <http://localhost:8001>, including its `/docs` and
+`/health` endpoints. Shopping's main shopping-list flow requires Catalog over
+HTTP, so running Shopping for a useful end-to-end check starts Catalog as its
+dependency but still omits the UI:
+
+```bash
+docker compose up --build mssql init-db catalog shopping
+```
+
+Shopping is then available at <http://localhost:8002>. Stop these services with
+`docker compose down` when finished. To run the Python application directly
+instead of in its container, use the service Dockerfile as the reference for
+its working directory, environment variables, and port; it must still have a
+reachable SQL Server and, for Shopping's cross-service flow, a reachable
+Catalog URL.
 
 ## Assignment 2 service tests
 
@@ -112,10 +155,42 @@ python -m pytest -q services/shopping/tests \
   --cov-fail-under=70
 ```
 
+Catalog tests include recipe name validation, missing-recipe handling,
+ingredient search, atomic ingredient/name/instruction updates, blank-step
+validation, and image upload type/signature validation. The UI JavaScript is
+also checked with `node --check ui/app.js`; the full browser editing flow can
+be verified by opening a recipe, selecting **Edit recipe**, changing its
+instructions, and refreshing after saving.
+
 The service tests replace database connections with deterministic fakes. The
 cross-seam integration test starts a local HTTP Catalog stub and verifies that
 Shopping calls it over HTTP before using Shopping's own product database. It
 does not require Azure or a live SQL Server.
+
+To manually verify persisted Shopping state with Compose, use any UUID as a
+temporary browser client ID:
+
+```bash
+CLIENT_ID='11111111-1111-1111-1111-111111111111'
+curl -H "X-Client-ID: $CLIENT_ID" http://localhost:8002/shopping-list
+curl -X POST http://localhost:8002/shopping-list/entries \
+  -H "X-Client-ID: $CLIENT_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"recipe_id":1,"target_servings":2}'
+curl -X PATCH http://localhost:8002/shopping-list/entries/1 \
+  -H "X-Client-ID: $CLIENT_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"target_servings":4}'
+curl -X POST http://localhost:8002/shopping-list/calculate \
+  -H "X-Client-ID: $CLIENT_ID"
+curl -X DELETE http://localhost:8002/shopping-list/entries/1 \
+  -H "X-Client-ID: $CLIENT_ID"
+```
+
+The UI performs the same operations automatically. Open
+<http://localhost:8080/shopping.html>, add recipes from the Catalog, change
+servings, remove a recipe, reload the page, and confirm the persisted state is
+restored.
 
 ## API
 
@@ -124,29 +199,54 @@ response models. The primary endpoints are:
 
 | Method | Endpoint                   | Purpose                                                  |
 | ------ | -------------------------- | -------------------------------------------------------- |
-| `GET`  | `/api/recipes`             | List recipes; optionally filter with `?q=search-term`.   |
-| `GET`  | `/api/recipes/{recipe_id}` | Get recipe details; optionally scale with `?servings=4`. |
-| `POST` | `/api/shopping-list`       | Calculate aggregated ingredients and estimated prices.   |
+| `GET`  | `/recipes`                 | List recipes; optionally filter with `?q=search-term`.   |
+| `GET`  | `/recipes/{recipe_id}`     | Get recipe details; optionally scale with `?servings=4`. |
+| `GET`  | `/ingredients`             | List/search ingredient options for recipe editing.       |
+| `PUT`  | `/recipes/{recipe_id}`     | Update name, instructions, and ingredient selection.   |
+| `POST` | `/recipes/{recipe_id}/image` | Upload a validated JPEG, PNG, or WebP image.          |
+| `GET`  | `/shopping-list`            | Read the persisted list for `X-Client-ID`.               |
+| `POST` | `/shopping-list/entries`    | Add a recipe to the persisted list.                     |
+| `PATCH`| `/shopping-list/entries/{recipe_id}` | Update saved servings.                         |
+| `DELETE`| `/shopping-list/entries/{recipe_id}` | Remove a saved recipe.                        |
+| `POST` | `/shopping-list/calculate`  | Calculate products from persisted entries.              |
 | `GET`  | `/health`                  | Check application and database health.                   |
 
-Example shopping-list request:
+Example persisted Shopping-list flow:
 
 ```json
 {
-  "recipes": [
-    { "recipe_id": 1, "target_servings": 4 },
-    { "recipe_id": 2, "target_servings": 2 }
-  ]
+  "recipe_id": 1,
+  "target_servings": 4
 }
 ```
+
+Send that body to `POST /shopping-list/entries` with an `X-Client-ID` header,
+then call `POST /shopping-list/calculate` with the same header. Shopping loads
+the saved entries and calls Catalog for the recipe data used in the calculation.
+If a saved recipe ID no longer exists in Catalog, calculation returns HTTP 404
+with a controlled error instead of silently returning an empty list. Catalog
+unavailability remains a controlled HTTP 503/504/502 response according to the
+failure type.
 
 ## Data model
 
 Catalog owns recipes, ingredients, and the `recipe_ingredients` relationship in
-its SQL Server database. Shopping owns supermarket products and pricing in its
-own SQL Server database. Shopping requests recipe data from Catalog over HTTP;
-it never reads the Catalog database directly. Versioned migrations and seed
-data are committed under each service's `migrations/` directory.
+its SQL Server database. Shopping owns supermarket products, pricing, and
+`shopping_list_entries` in its own SQL Server database. A shopping entry stores
+the Catalog `recipe_id` as an application-level reference; there is no
+cross-database foreign key. Shopping requests recipe data from Catalog over
+HTTP and never reads the Catalog database directly. Versioned migrations and
+seed data are committed under each service's `migrations/` directory, with
+`003_add_shopping_list_entries.sql` adding the persisted list table.
+
+The application has no authentication or user accounts. The static UI creates
+one UUID client ID with `crypto.randomUUID()` and stores only that identifier
+in localStorage as `shopping_client_id`. It sends the identifier in the
+`X-Client-ID` header to Shopping. The database-backed API is the source of
+truth for selected recipes and servings; localStorage is not used to store the
+shopping list itself. This is browser/session-specific rather than secure
+user-specific persistence: clearing browser storage loses access to the list,
+and anyone who obtains the client ID could access it.
 
 ## Historical Assignment 1 artifacts and ADRs
 
@@ -159,6 +259,61 @@ grading and reproducibility. The current services do not depend on them: their
 committed SQL migrations are the source of truth for local and Azure database
 initialization. To review ADR-7 in its original context, check the repository
 state at the time that ADR was written.
+
+Several ADR entries intentionally describe files that have since changed or
+been removed. ADRs 1–5 are the unchanged Assignment 1 record: they describe
+the original single-process FastAPI application, SQLite database, Jinja2
+templates, shared tables, and root tests. They remain historical decisions and
+are not a description of the current runtime. ADR-6 documents the split into
+Catalog and Shopping and mentions that the monolith was temporarily retained
+while the migration was completed; the old root application has now been
+removed. ADR-7 refers to `data/app.db` and the one-off migration generator. The
+source database is no longer present, the original JSON/CSV source data is
+retained for grading, and the generator is retained as a historical artifact;
+the committed service migrations are now authoritative. ADR-9 refers to the
+old root `tests/` directory as temporary; those tests were removed with the
+monolith, while the current tests live under each service. The root
+`requirements.txt`, server-rendered templates, and the old root `app/static/`
+assets were also removed because each service now owns its dependencies and the
+UI is static in `ui/`. The Catalog service's current recipe images remain under
+`services/catalog/app/static/uploads/`. These changes are visible in the
+repository history at the time each ADR was written.
+
+### ADR changes for persisted Shopping state
+
+`ADR.md` was intentionally not edited for this change. ADR-6 already assigns
+shopping-list generation and pricing to Shopping, and ADR-7 already assigns
+Shopping its own database and requires application-level references across the
+service boundary. The current implementation extends that decision by adding
+`shopping_list_entries` through migration 003, so Shopping now persists the
+selected recipe IDs and serving counts in its existing database. The calculated
+supermarket product list remains derived data and is still built using Catalog
+HTTP calls. This preserves the two-service, two-database architecture required
+by Assignment 2 without introducing a third service, shared database, or
+authentication system.
+
+## Assignment 1 feedback addressed
+
+The Assignment 1 feedback identified three Catalog issues: whitespace-only
+recipe names could be saved, renaming a missing recipe redirected with HTTP
+303 instead of returning an error, and the image-upload route accepted arbitrary
+files. Those mutation routes belonged to the removed monolithic application.
+
+The active Assignment 2 Catalog service now supports editing existing recipes.
+Names are trimmed and whitespace-only names are rejected; missing recipe edits
+return HTTP 404; and image uploads require JPEG, PNG, or WebP content with a
+matching signature and a 5 MB limit. Ingredient relationship changes are
+written atomically, so adding/removing ingredients and changing amounts are
+saved together with the ordered instruction steps. Blank instruction steps are
+rejected. Regression tests cover the write path, whitespace rejection,
+missing-resource behavior, duplicate ingredients, blank steps, and image
+signatures.
+
+The Shopping persistence change is separate from the original Catalog feedback:
+it addresses an Assignment 2 domain-persistence gap rather than changing the
+Assignment 1 recipe feedback. Shopping now owns persisted list selections in
+its existing database, while Catalog remains the owner of recipe and ingredient
+data.
 
 ## OpenAPI and CI
 
@@ -582,6 +737,35 @@ bash scripts/verify_azure_deployment.sh
 The script does not read or print database connection strings, passwords,
 subscription IDs, tenant IDs, or storage keys.
 
+To verify the deployed persisted Shopping state without exposing secrets, obtain
+the public Shopping hostname and use a temporary UUID client ID:
+
+```bash
+SHOPPING_FQDN="$(az containerapp show \
+  --name "$AZ_SHOPPING_APP" \
+  --resource-group "$AZ_RESOURCE_GROUP" \
+  --query properties.configuration.ingress.fqdn --output tsv)"
+CLIENT_ID='11111111-1111-1111-1111-111111111111'
+curl -H "X-Client-ID: $CLIENT_ID" "https://$SHOPPING_FQDN/shopping-list"
+curl -X POST "https://$SHOPPING_FQDN/shopping-list/entries" \
+  -H "X-Client-ID: $CLIENT_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"recipe_id":1,"target_servings":2}'
+curl -X PATCH "https://$SHOPPING_FQDN/shopping-list/entries/1" \
+  -H "X-Client-ID: $CLIENT_ID" \
+  -H 'Content-Type: application/json' \
+  -d '{"target_servings":4}'
+curl -X POST "https://$SHOPPING_FQDN/shopping-list/calculate" \
+  -H "X-Client-ID: $CLIENT_ID"
+curl -X DELETE "https://$SHOPPING_FQDN/shopping-list/entries/1" \
+  -H "X-Client-ID: $CLIENT_ID"
+```
+
+The Shopping startup logs should show migration
+`003_add_shopping_list_entries.sql`, and the database migration history should
+contain that version exactly once. Use a temporary client ID and delete the
+test entry after verification.
+
 ### Capture SQL pause/resume evidence
 
 SQL pause/resume is a manual operational test because the serverless free offer
@@ -650,6 +834,45 @@ az containerapp logs show \
 
 Repeat the health and log commands for Shopping if both databases were paused.
 
+## Evidence
+
+Evidence is stored under `evidence/` and is kept separate from application
+code and secrets. The current evidence file is
+`evidence/azure/migration-evidence.md`. It records the Azure deployment
+revision, successful Catalog and Shopping startup logs, the migration history
+from each `schema_migrations` table, post-migration row counts, and
+representative rows showing that existing data remained present after
+`002_add_is_active.sql`. It also records the before/after comparison: the
+pre-migration state from the preserved migration-data snapshot and the
+post-migration state queried from the live Azure databases.
+
+The migration recovery demonstration is recorded in
+`evidence/azure/migration-recovery.md`. It documents a disposable SQL Server
+test in which a transactional migration failed, rolled back without changing
+the data or migration history, and was then corrected with a new forward
+migration. It records the successful recovery checks and explains that an
+Azure backup restore was not performed because no live Azure data was damaged.
+
+The partial-failure test is recorded in `evidence/local/partial-failure.md`.
+It shows Catalog being stopped while Shopping remains healthy, followed by a
+shopping-list request returning HTTP 503 with the controlled message
+`Catalog service is currently unavailable.` Catalog was then restarted and
+Shopping health recovered successfully.
+
+CI/CD evidence is recorded in `evidence/ci-cd/pipeline-evidence.md`. It links
+the successful CD run for the deployed commit, the failed CD run, the revision
+health-check fix, and the later successful deployment. It also explains the
+earlier OIDC subject mismatch and the express/legacy Container Apps environment
+problem, including why those setup incidents do not have separate GitHub run
+URLs.
+
+The evidence file contains no passwords, connection strings, subscription or
+tenant identifiers, tokens, or storage keys. When new evidence is captured,
+add it under `evidence/` with a descriptive filename and update this README's
+Evidence section to identify the file and summarize what it proves. Evidence
+should state whether it was collected from the live Azure deployment, a local
+reproduction, or both.
+
 ## Project layout
 
 ```text
@@ -669,6 +892,14 @@ Recipe-Website/
 ├── data/                         # retained Assignment 1 source artifacts
 │   ├── recipes.json
 │   └── supermarket_products.csv
+├── evidence/
+│   ├── azure/
+│   │   ├── migration-evidence.md
+│   │   └── migration-recovery.md
+│   ├── local/
+│   │   └── partial-failure.md
+│   └── ci-cd/
+│       └── pipeline-evidence.md
 ├── db/
 │   └── init.sql
 ├── scripts/
@@ -691,7 +922,7 @@ Recipe-Website/
 │   └── shopping/
 │       ├── Dockerfile
 │       ├── app/
-│       ├── migrations/
+│       ├── migrations/            # includes 003_add_shopping_list_entries.sql
 │       ├── openapi.yaml
 │       ├── requirements-dev.txt
 │       ├── requirements.txt
