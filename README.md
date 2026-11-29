@@ -878,9 +878,13 @@ code and secrets. The current evidence file is
 revision, successful Catalog and Shopping startup logs, the migration history
 from each `schema_migrations` table, post-migration row counts, and
 representative rows showing that existing data remained present after
-`002_add_is_active.sql`. It also records the before/after comparison: the
-pre-migration state from the preserved migration-data snapshot and the
-post-migration state queried from the live Azure databases.
+`002_add_is_active.sql`. The same file now also records the final deployment's
+Shopping `003_add_shopping_list_entries.sql` startup log and secret-safe live
+CRUD checks proving that the persisted-list table exists and supports adding,
+reading, updating, duplicate rejection, and deleting entries. It also records
+the before/after comparison: the pre-migration state from the preserved
+migration-data snapshot and the post-migration state queried from the live
+Azure databases.
 
 The migration recovery demonstration is recorded in
 `evidence/azure/migration-recovery.md`. It documents a disposable SQL Server
@@ -896,8 +900,9 @@ It shows Catalog being stopped while Shopping remains healthy, followed by a
 Catalog was then restarted and Shopping health recovered successfully.
 
 CI/CD evidence is recorded in `evidence/ci-cd/pipeline-evidence.md`. It links
-the successful CD run for the deployed commit, the failed CD run, the revision
-health-check fix, and the later successful deployment. It also explains the
+the final successful CD run for commit `4b504202cc3490fb90cb398f64d498c9b0490984`,
+the failed CD run, the revision health-check fix, and the earlier successful
+deployment used for historical migration evidence. It also explains the
 earlier OIDC subject mismatch and the express/legacy Container Apps environment
 problem, including why those setup incidents do not have separate GitHub run
 URLs.
@@ -908,6 +913,14 @@ add it under `evidence/` with a descriptive filename and update this README's
 Evidence section to identify the file and summarize what it proves. Evidence
 should state whether it was collected from the live Azure deployment, a local
 reproduction, or both.
+
+The submission report is `Assignment 2 Report.pdf`. The report diagrams are
+stored in `report-diagrams/` and are generated from the deployed architecture
+and committed service migrations:
+
+- `report-diagrams/deployment-diagram.png`
+- `report-diagrams/catalog-database-diagram.png`
+- `report-diagrams/shopping-database-diagram.png`
 
 ## Project layout
 
@@ -922,6 +935,7 @@ Recipe-Website/
 ├── ADR.md
 ├── AI_USAGE.md
 ├── README.md
+├── Assignment 2 Report.pdf
 ├── assignment_1.md
 ├── daily_plan_assignment_2.txt
 ├── docker-compose.yml
@@ -936,6 +950,10 @@ Recipe-Website/
 │   │   └── partial-failure.md
 │   └── ci-cd/
 │       └── pipeline-evidence.md
+├── report-diagrams/
+│   ├── deployment-diagram.png
+│   ├── catalog-database-diagram.png
+│   └── shopping-database-diagram.png
 ├── db/
 │   └── init.sql
 ├── scripts/
@@ -973,6 +991,8 @@ Recipe-Website/
 ```
 
 The assignment instruction PDFs and the Assignment 1 report are also retained
-at the repository root as documentation. The old monolithic runtime files,
+at the repository root as documentation. The Assignment 2 report is retained
+as `Assignment 2 Report.pdf`, with its supporting diagrams under
+`report-diagrams/`. The old monolithic runtime files,
 root tests, SQLite database, and root dependency manifest are not part of the
 active project layout.
