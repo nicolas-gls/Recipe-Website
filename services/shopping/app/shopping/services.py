@@ -1,22 +1,169 @@
 import json
 import math
 import socket
-
-from typing import List, Dict, Any
+from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.request import urlopen
 from urllib.parse import urlsplit
+from urllib.request import urlopen
+from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.config import CATALOG_URL
 from app.database import engine
 from app.shopping.models import (
     RecipeSelection,
     ShoppingItem,
+    ShoppingListEntry,
     ShoppingListResponse,
 )
+
+
+class ShoppingListEntryAlreadyExists(Exception):
+    """Raised when a client already has the selected recipe."""
+
+
+class ShoppingListEntryNotFound(Exception):
+    """Raised when a client entry does not exist."""
+
+
+class CatalogRecipeNotFound(Exception):
+    """Raised when Catalog cannot find a requested recipe."""
+
+
+def _entry_from_row(row) -> ShoppingListEntry:
+    return ShoppingListEntry(
+        id=row["id"],
+        client_id=row["client_id"],
+        recipe_id=row["recipe_id"],
+        target_servings=row["target_servings"],
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def list_shopping_entries(client_id: UUID) -> list[ShoppingListEntry]:
+    with engine.connect() as connection:
+        rows = connection.execute(
+            text("""
+                SELECT id, client_id, recipe_id, target_servings, created_at, updated_at
+                FROM dbo.shopping_list_entries
+                WHERE client_id = :client_id
+                ORDER BY created_at, id
+            """),
+            {"client_id": str(client_id)},
+        ).mappings().all()
+    return [_entry_from_row(row) for row in rows]
+
+
+def add_shopping_entry(
+    client_id: UUID, recipe_id: int, target_servings: int
+) -> ShoppingListEntry:
+    with engine.begin() as connection:
+        existing = connection.execute(
+            text("""
+                SELECT id FROM dbo.shopping_list_entries
+                WHERE client_id = :client_id AND recipe_id = :recipe_id
+            """),
+            {"client_id": str(client_id), "recipe_id": recipe_id},
+        ).mappings().first()
+        if existing:
+            raise ShoppingListEntryAlreadyExists
+
+        try:
+            connection.execute(
+                text("""
+                    INSERT INTO dbo.shopping_list_entries (client_id, recipe_id, target_servings)
+                    VALUES (:client_id, :recipe_id, :target_servings)
+                """),
+                {
+                    "client_id": str(client_id),
+                    "recipe_id": recipe_id,
+                    "target_servings": target_servings,
+                },
+            )
+        except IntegrityError as error:
+            raise ShoppingListEntryAlreadyExists from error
+        row = connection.execute(
+            text("""
+                SELECT TOP 1 id, client_id, recipe_id, target_servings, created_at, updated_at
+                FROM dbo.shopping_list_entries
+                WHERE client_id = :client_id AND recipe_id = :recipe_id
+                ORDER BY id DESC
+            """),
+            {"client_id": str(client_id), "recipe_id": recipe_id},
+        ).mappings().first()
+    return _entry_from_row(row)
+
+
+def update_shopping_entry(
+    client_id: UUID, recipe_id: int, target_servings: int
+) -> ShoppingListEntry:
+    with engine.begin() as connection:
+        row = connection.execute(
+            text("""
+                SELECT id, client_id, recipe_id, target_servings, created_at, updated_at
+                FROM dbo.shopping_list_entries
+                WHERE client_id = :client_id AND recipe_id = :recipe_id
+            """),
+            {"client_id": str(client_id), "recipe_id": recipe_id},
+        ).mappings().first()
+        if not row:
+            raise ShoppingListEntryNotFound
+
+        connection.execute(
+            text("""
+                UPDATE dbo.shopping_list_entries
+                SET target_servings = :target_servings,
+                    updated_at = SYSUTCDATETIME()
+                WHERE client_id = :client_id AND recipe_id = :recipe_id
+            """),
+            {
+                "client_id": str(client_id),
+                "recipe_id": recipe_id,
+                "target_servings": target_servings,
+            },
+        )
+        updated = connection.execute(
+            text("""
+                SELECT id, client_id, recipe_id, target_servings, created_at, updated_at
+                FROM dbo.shopping_list_entries
+                WHERE client_id = :client_id AND recipe_id = :recipe_id
+            """),
+            {"client_id": str(client_id), "recipe_id": recipe_id},
+        ).mappings().first()
+    return _entry_from_row(updated)
+
+
+def delete_shopping_entry(client_id: UUID, recipe_id: int) -> None:
+    with engine.begin() as connection:
+        existing = connection.execute(
+            text("""
+                SELECT id FROM dbo.shopping_list_entries
+                WHERE client_id = :client_id AND recipe_id = :recipe_id
+            """),
+            {"client_id": str(client_id), "recipe_id": recipe_id},
+        ).mappings().first()
+        if not existing:
+            raise ShoppingListEntryNotFound
+        connection.execute(
+            text("""
+                DELETE FROM dbo.shopping_list_entries
+                WHERE client_id = :client_id AND recipe_id = :recipe_id
+            """),
+            {"client_id": str(client_id), "recipe_id": recipe_id},
+        )
+
+
+def calculate_persisted_shopping_list(client_id: UUID) -> ShoppingListResponse:
+    entries = list_shopping_entries(client_id)
+    selections = [
+        RecipeSelection(recipe_id=entry.recipe_id, target_servings=entry.target_servings)
+        for entry in entries
+    ]
+    return calculate_shopping_list(selections)
 
 
 def normalize_unit_and_amount(amount: float, unit: str) -> tuple[float, str]:
@@ -36,7 +183,7 @@ def normalize_unit_and_amount(amount: float, unit: str) -> tuple[float, str]:
 def get_recipe_from_catalog(
     recipe_id: int,
     target_servings: int,
-) -> Dict[str, Any] | None:
+) -> dict[str, Any] | None:
     """Retrieve a recipe from the Catalog service over HTTP."""
 
     if not CATALOG_URL:
@@ -69,7 +216,7 @@ def get_recipe_from_catalog(
             detail="Catalog service returned an error.",
         ) from error
 
-    except (TimeoutError, socket.timeout) as error:
+    except TimeoutError as error:
         raise HTTPException(
             status_code=504,
             detail="Catalog service request timed out.",
@@ -95,7 +242,7 @@ def get_recipe_from_catalog(
 
 
 def calculate_shopping_list(
-    selections: List[RecipeSelection],
+    selections: list[RecipeSelection],
 ) -> ShoppingListResponse:
     """Aggregate recipe ingredients and calculate estimated product costs."""
 
@@ -105,7 +252,7 @@ def calculate_shopping_list(
             total_estimated_cost=0.0,
         )
 
-    aggregated: Dict[int, Dict[str, Any]] = {}
+    aggregated: dict[int, dict[str, Any]] = {}
 
     # Obtain recipe information from Catalog through HTTP.
     for selection in selections:
@@ -118,7 +265,7 @@ def calculate_shopping_list(
         )
 
         if recipe is None:
-            continue
+            raise CatalogRecipeNotFound(selection.recipe_id)
 
         for ingredient in recipe["ingredients"]:
             ingredient_id = ingredient["id"]
@@ -140,7 +287,7 @@ def calculate_shopping_list(
                 }
 
     # Only access Shopping's own database.
-    items: List[ShoppingItem] = []
+    items: list[ShoppingItem] = []
     total_cost = 0.0
 
     with engine.connect() as connection:

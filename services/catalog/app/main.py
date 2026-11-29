@@ -1,7 +1,6 @@
 import logging
 import os
 import time
-
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,11 +9,12 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.database import wait_for_database, check_read_write
-from app.migrations import run_migrations
 from app.catalog.models import HealthResponse
+from app.catalog.routes import ingredient_router
 from app.catalog.routes import router as catalog_router
 from app.config import UI_ORIGINS
+from app.database import check_read_write, wait_for_database
+from app.migrations import run_migrations
 
 logging.basicConfig(
     level=logging.INFO,
@@ -43,7 +43,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=UI_ORIGINS,
     allow_credentials=False,
-    allow_methods=["GET", "OPTIONS"],
+    allow_methods=["GET", "PUT", "POST", "OPTIONS"],
     allow_headers=["*"],
 )
 
@@ -79,6 +79,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 app.include_router(catalog_router)
+app.include_router(ingredient_router)
 
 
 @app.get(

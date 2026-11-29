@@ -5,17 +5,176 @@ info:
   version: 1.0.0
 paths:
   /shopping-list:
+    get:
+      tags:
+      - Shopping List
+      summary: Get Shopping List
+      operationId: get_shopping_list_shopping_list_get
+      parameters:
+      - name: X-Client-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: X-Client-Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingListState'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /shopping-list/entries:
     post:
       tags:
       - Shopping List
-      summary: Generate Shopping List
-      operationId: generate_shopping_list_shopping_list_post
+      summary: Add Entry
+      operationId: add_entry_shopping_list_entries_post
+      parameters:
+      - name: X-Client-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: X-Client-Id
       requestBody:
+        required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/ShoppingListRequest'
+              $ref: '#/components/schemas/AddShoppingListEntryRequest'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingListEntry'
+        '409':
+          description: Recipe already selected.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /shopping-list/entries/{recipe_id}:
+    patch:
+      tags:
+      - Shopping List
+      summary: Update Entry
+      operationId: update_entry_shopping_list_entries__recipe_id__patch
+      parameters:
+      - name: recipe_id
+        in: path
         required: true
+        schema:
+          type: integer
+          exclusiveMinimum: 0
+          title: Recipe Id
+      - name: X-Client-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: X-Client-Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateShoppingListEntryRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShoppingListEntry'
+        '404':
+          description: Entry not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - Shopping List
+      summary: Delete Entry
+      operationId: delete_entry_shopping_list_entries__recipe_id__delete
+      parameters:
+      - name: recipe_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          exclusiveMinimum: 0
+          title: Recipe Id
+      - name: X-Client-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: X-Client-Id
+      responses:
+        '204':
+          description: Successful Response
+        '404':
+          description: Entry not found.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /shopping-list/calculate:
+    post:
+      tags:
+      - Shopping List
+      summary: Calculate Saved Shopping List
+      operationId: calculate_saved_shopping_list_shopping_list_calculate_post
+      parameters:
+      - name: X-Client-ID
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: uuid
+          - type: 'null'
+          title: X-Client-Id
       responses:
         '200':
           description: Successful Response
@@ -37,6 +196,12 @@ paths:
                 $ref: '#/components/schemas/ErrorResponse'
         '504':
           description: Catalog request timed out.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Catalog recipe not found.
           content:
             application/json:
               schema:
@@ -66,6 +231,21 @@ paths:
                 $ref: '#/components/schemas/HealthResponse'
 components:
   schemas:
+    AddShoppingListEntryRequest:
+      properties:
+        recipe_id:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Recipe Id
+        target_servings:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Target Servings
+      type: object
+      required:
+      - recipe_id
+      - target_servings
+      title: AddShoppingListEntryRequest
     ErrorResponse:
       properties:
         detail:
@@ -101,19 +281,6 @@ components:
       - db
       - version
       title: HealthResponse
-    RecipeSelection:
-      properties:
-        recipe_id:
-          type: integer
-          title: Recipe Id
-        target_servings:
-          type: integer
-          title: Target Servings
-      type: object
-      required:
-      - recipe_id
-      - target_servings
-      title: RecipeSelection
     ShoppingItem:
       properties:
         ingredient_id:
@@ -153,17 +320,38 @@ components:
       - total_amount
       - unit
       title: ShoppingItem
-    ShoppingListRequest:
+    ShoppingListEntry:
       properties:
-        recipes:
-          items:
-            $ref: '#/components/schemas/RecipeSelection'
-          type: array
-          title: Recipes
+        id:
+          type: integer
+          title: Id
+        client_id:
+          type: string
+          format: uuid
+          title: Client Id
+        recipe_id:
+          type: integer
+          title: Recipe Id
+        target_servings:
+          type: integer
+          title: Target Servings
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
       type: object
       required:
-      - recipes
-      title: ShoppingListRequest
+      - id
+      - client_id
+      - recipe_id
+      - target_servings
+      - created_at
+      - updated_at
+      title: ShoppingListEntry
     ShoppingListResponse:
       properties:
         items:
@@ -179,6 +367,27 @@ components:
       - items
       - total_estimated_cost
       title: ShoppingListResponse
+    ShoppingListState:
+      properties:
+        entries:
+          items:
+            $ref: '#/components/schemas/ShoppingListEntry'
+          type: array
+          title: Entries
+      type: object
+      required:
+      - entries
+      title: ShoppingListState
+    UpdateShoppingListEntryRequest:
+      properties:
+        target_servings:
+          type: integer
+          exclusiveMinimum: 0.0
+          title: Target Servings
+      type: object
+      required:
+      - target_servings
+      title: UpdateShoppingListEntryRequest
     ValidationError:
       properties:
         loc:
